@@ -208,7 +208,7 @@ func NewApp(t testing.TB, opts Options) *App {
 	app.manager = module.NewManagerFromMap(app.modules)
 	app.manager.SetOrderInitGenesis(app.initOrder...)
 	app.manager.SetOrderExportGenesis(app.initOrder...)
-	app.ctx = sdk.UnwrapSDKContext(app.integ.Context()).WithIsCheckTx(false).WithEventManager(sdk.NewEventManager())
+	app.setCtx(sdk.UnwrapSDKContext(app.integ.Context()).WithIsCheckTx(false).WithEventManager(sdk.NewEventManager()))
 
 	if err := app.registerServices(); err != nil {
 		t.Fatalf("chaintest: %v", err)
@@ -258,6 +258,14 @@ func (r *serviceRegistrar) RegisterService(sd *gogogrpc.ServiceDesc, impl any) {
 
 func isMsgService(name string) bool {
 	return len(name) >= 4 && name[len(name)-4:] == ".Msg"
+}
+
+// setCtx moves the app to a new block context. Queries through QueryConn
+// use the same context, so they see the same height and block time as
+// messages do.
+func (a *App) setCtx(ctx sdk.Context) {
+	a.ctx = ctx
+	a.integ.QueryHelper().Ctx = ctx
 }
 
 // Ctx returns the context of the app: the state of the current block, with
@@ -414,7 +422,7 @@ func (a *App) NextBlock() {
 	h := a.ctx.BlockHeader()
 	h.Height++
 	h.Time = h.Time.Add(5_000_000_000) // 5 seconds
-	a.ctx = a.ctx.WithBlockHeader(h).WithHeaderInfo(coreheader.Info{Height: h.Height, Time: h.Time, ChainID: h.ChainID})
+	a.setCtx(a.ctx.WithBlockHeader(h).WithHeaderInfo(coreheader.Info{Height: h.Height, Time: h.Time, ChainID: h.ChainID}))
 	if _, err := a.manager.BeginBlock(a.ctx); err != nil {
 		a.T.Fatalf("chaintest: begin block %d: %v", h.Height, err)
 	}

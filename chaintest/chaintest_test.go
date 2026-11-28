@@ -105,6 +105,28 @@ func TestNextBlockAdvancesHeightAndTime(t *testing.T) {
 	if app.Ctx().BlockHeight() != h+1 || !app.Ctx().BlockTime().After(tm) {
 		t.Fatalf("height %d time %s", app.Ctx().BlockHeight(), app.Ctx().BlockTime())
 	}
+	if app.Ctx().HeaderInfo().Height != h+1 || !app.Ctx().HeaderInfo().Time.Equal(app.Ctx().BlockTime()) {
+		t.Fatalf("header info %+v does not follow the block header", app.Ctx().HeaderInfo())
+	}
+}
+
+func TestQueriesSeeTheCurrentBlock(t *testing.T) {
+	app := chaintest.NewApp(t, chaintest.Options{})
+	app.NextBlock()
+	app.NextBlock()
+	// A query handler runs with the context QueryConn uses; time based
+	// queries (expiry, vesting) must see the same block as messages.
+	q := banktypes.NewQueryClient(app.QueryConn())
+	gina := app.Account("gina")
+	app.Fund(gina, sdk.NewCoins(sdk.NewInt64Coin("ugold", 3)))
+	app.NextBlock()
+	res, err := q.Balance(context.Background(), &banktypes.QueryBalanceRequest{Address: app.Address(gina), Denom: "ugold"})
+	if err != nil || !res.Balance.Amount.Equal(math.NewInt(3)) {
+		t.Fatalf("balance after blocks %v %v", res, err)
+	}
+	if h := sdk.UnwrapSDKContext(app.Context()).BlockHeight(); h != 3 {
+		t.Fatalf("height %d", h)
+	}
 }
 
 func TestGenesisRoundTrip(t *testing.T) {
