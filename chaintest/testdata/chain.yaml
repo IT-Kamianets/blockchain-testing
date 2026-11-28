@@ -1,0 +1,18 @@
+version: 1
+chain:
+  id: demo-local-1
+  name: Demo Chain
+  prefix: demo
+coin:
+  name: Demo Coin
+  symbol: DEMO
+  display: demo
+  exponent: 6
+accounts:
+  - name: alice
+    balance: "1000"
+  - name: bob
+    balance: "500"
+validators:
+  - name: alice
+    bonded: "100"
