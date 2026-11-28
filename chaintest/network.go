@@ -23,8 +23,8 @@ import (
 
 // ExtraModule is a module added to the app config of AppConfig.
 type ExtraModule struct {
-	// Name is the module name, also its place in genesis order (after the
-	// standard modules).
+	// Name is the module name. The module comes after the standard modules
+	// in genesis, begin block and end block order.
 	Name string
 	// Config is the module's app config message, such as &tokentypes.Module{}.
 	Config proto.Message
@@ -71,6 +71,10 @@ func AppConfig(o AppConfigOptions) depinject.Config {
 			perms = append(perms, &authmodulev1.ModuleAccountPermission{Account: m.Name, Permissions: m.Permissions})
 			cfg.ModuleConfigs[m.Name] = &appv1alpha1.ModuleConfig{Name: m.Name, Config: appconfig.WrapAny(m.Config)}
 			cfg.InitGenesisOrder = append(cfg.InitGenesisOrder, m.Name)
+			// The runtime requires every module with a begin or end blocker in
+			// those orders; listing one without blockers does no harm.
+			cfg.BeginBlockersOrder = append(cfg.BeginBlockersOrder, m.Name)
+			cfg.EndBlockersOrder = append(cfg.EndBlockersOrder, m.Name)
 		}
 		cfg.ModuleConfigs["auth"] = &appv1alpha1.ModuleConfig{
 			Name:   "auth",
