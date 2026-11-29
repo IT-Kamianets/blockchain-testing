@@ -16,6 +16,7 @@ import (
 	pruningtypes "github.com/cosmos/cosmos-sdk/store/v2/pruning/types"
 	"github.com/cosmos/cosmos-sdk/testutil/configurator"
 	"github.com/cosmos/cosmos-sdk/testutil/network"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/cosmos/gogoproto/proto"
@@ -94,6 +95,14 @@ type NetworkOptions struct {
 	// Spec is the path of a chain.yaml: its chain ID, prefix and native coin
 	// (as bond denom, fee denom and bank metadata) are used.
 	Spec string
+	// Accounts are funded at genesis with keys derived from their names, so
+	// a TxClient signs for them. Accounts of the spec without an address are
+	// funded the same way.
+	Accounts []NetworkAccount
+	// MinGasPrices are the minimum gas prices of every validator, such as
+	// "0.01udemo". Default "0" of the native coin with a spec, otherwise the
+	// SDK default. Transactions with a lower fee fail in CheckTx.
+	MinGasPrices string
 	// Configure changes the network config before the network starts, for
 	// example module genesis states.
 	Configure func(*network.Config)
@@ -133,6 +142,7 @@ func NetworkConfig(o NetworkOptions) (network.Config, error) {
 	} else {
 		cfg.NumValidators = 1
 	}
+	accounts := o.Accounts
 	if o.Spec != "" {
 		s, err := loadSpec(o.Spec)
 		if err != nil {
@@ -141,6 +151,22 @@ func NetworkConfig(o NetworkOptions) (network.Config, error) {
 		if err := applySpecToNetwork(&cfg, s); err != nil {
 			return cfg, err
 		}
+		var fromSpec []NetworkAccount
+		for _, acc := range s.accounts {
+			if acc.Address == "" && acc.Balance.IsPositive() {
+				fromSpec = append(fromSpec, NetworkAccount{Name: acc.Name, Coins: sdk.NewCoins(sdk.NewCoin(s.coin.Base, acc.Balance))})
+			}
+		}
+		accounts = append(fromSpec, accounts...)
+	}
+	if err := fundNetworkAccounts(&cfg, accounts); err != nil {
+		return cfg, err
+	}
+	if o.MinGasPrices != "" {
+		if _, err := sdk.ParseDecCoins(o.MinGasPrices); err != nil {
+			return cfg, fmt.Errorf("min gas prices: %w", err)
+		}
+		cfg.MinGasPrices = o.MinGasPrices
 	}
 	if o.Configure != nil {
 		o.Configure(&cfg)

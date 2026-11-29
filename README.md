@@ -11,6 +11,8 @@ what the Cosmos SDK ships for testing (the integration test framework and
 | Genesis | `chaintest.GenesisRoundTrip` | Export, validate, import into a fresh app, export again and compare. |
 | Upgrade | `chaintest.RehearseUpgrade` | Runs a `blockchain-core` upgrade registry through the real x/upgrade keeper. |
 | Network | `chaintest.Network` | Real CometBFT validators in the test process, with RPC, REST and gRPC. |
+| Transactions | `chaintest.TxClient` | Signed transactions with fees and gas on a network: funded test accounts, direct and Amino JSON signing, wait for the block, SDK errors. |
+| Local network | `localnet/` | N validators of a chain binary in Docker, genesis built from their gentxs (not yet run, see below). |
 
 ```
 go get github.com/IT-Kamianets/blockchain-testing
@@ -136,6 +138,63 @@ plus your modules, wired by depinject. A chain scaffolded by Ignite passes its o
 `app.AppConfig()` instead. With a spec, the network uses its chain ID and its
 native coin as bond denom, fee denom and bank metadata, and sets the staking
 key rotation fee to the same denom, which Cosmos SDK v0.55 requires.
+
+`NetworkOptions` also takes:
+
+| Field | |
+|---|---|
+| `Accounts` | `[]NetworkAccount{{Name, Coins}}` funded at genesis. Accounts of the spec without an address are funded too. |
+| `MinGasPrices` | The minimum gas prices of every validator, such as `"0.01udemo"`. Default `0` of the native coin with a spec. |
+| `Configure` | Change the network config before it starts, such as module genesis states. |
+
+## Signed transactions with fees
+
+`Network` runs the real ante handler, so a transaction there is signed, pays
+its fee and is checked against the validators' minimum gas prices. `TxClient`
+does all of that for test accounts:
+
+```go
+n := chaintest.Network(t, chaintest.NetworkOptions{
+	AppConfig:    chaintest.AppConfig(chaintest.AppConfigOptions{Prefix: "demo"}),
+	Spec:         "testdata/chain.yaml", // alice and bob are funded
+	Accounts:     []chaintest.NetworkAccount{{Name: "carol", Coins: sdk.NewCoins(sdk.NewInt64Coin("udemo", 50_000))}},
+	MinGasPrices: "0.01udemo",
+})
+c := chaintest.NewTxClient(t, n)
+bob := c.Address("bob")
+
+// a fixed fee and gas limit, signed with SIGN_MODE_DIRECT
+res, err := c.Send("alice", bob, sdk.NewCoins(sdk.NewInt64Coin("udemo", 100)),
+	chaintest.TxOptions{Fees: sdk.NewCoins(sdk.NewInt64Coin("udemo", 3000)), Gas: 200_000})
+
+// simulated gas, fee from a gas price, signed the way Ledger and Amino wallets sign
+price := sdk.NewDecCoins(sdk.NewDecCoinFromDec("udemo", math.LegacyMustNewDecFromStr("0.01")))
+res, err = c.Broadcast("carol", chaintest.TxOptions{GasPrices: price, SignMode: signing.SignMode_SIGN_MODE_LEGACY_AMINO_JSON},
+	&tokentypes.MsgCreateDenom{ /* any message */ })
+
+// a fee below the minimum gas price fails in CheckTx
+_, err = c.Send("alice", bob, coins, chaintest.TxOptions{Fees: sdk.NewCoins(sdk.NewInt64Coin("udemo", 1)), Gas: 200_000})
+errors.Is(err, sdkerrors.ErrInsufficientFee) // true
+```
+
+| | |
+|---|---|
+| `AccountMnemonic(name)`, `AccountKey(name)`, `AccountAddress(name)` | The key of a test account comes from its name: the same in every test and on every machine. These keys are public; never use them on a real network. Network addresses differ from `App.Account` addresses (the in-memory app does not sign). |
+| `NewTxClient(t, n)` | A client over the first validator's RPC and gRPC with an in-memory keyring (`Keyring`, `ClientCtx`). |
+| `Address(name)` | Adds the key of a test account to the keyring and returns its address. |
+| `Broadcast(from, opts, msgs...)`, `MustBroadcast` | Gets the account number and sequence, simulates gas when `Gas` is 0 (times `GasAdjustment`, default 1.5), sets the fee from `Fees` or `GasPrices`, signs, broadcasts and waits until the transaction is in a block (`Timeout`, default 30 s). Returns the `sdk.TxResponse`. |
+| `Send(from, to, coins, opts)` | `Broadcast` of a bank `MsgSend`. |
+| `Balance(addr, denom)` | A balance at the latest block. |
+| `WaitForTx(hash)` | Waits for any transaction. |
+| `TxOptions.Fee(gas)` | The fee the options pay for a gas limit. |
+
+A transaction the chain rejects, in CheckTx or in the block, returns its
+response and a `*chaintest.TxError` that `errors.Is` matches with the SDK
+error of its code (`sdkerrors.ErrInsufficientFee`, `ErrInsufficientFunds`,
+your module's errors).
+
+The `AppConfig` chain has no distribution module, so fees stay in the
+`fee_collector` module account, where a test can check them.
 
 ## Development
 
