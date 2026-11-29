@@ -196,12 +196,67 @@ your module's errors).
 The `AppConfig` chain has no distribution module, so fees stay in the
 `fee_collector` module account, where a test can check them.
 
+## A local network in Docker
+
+> **Not yet run in Docker.** Docker is not enabled where this was written.
+> The genesis part is tested: `init` with a local binary (`BIN=demod`) made a
+> three-validator genesis from gentxs that passed `genesis validate`, and the
+> three generated homes, started as local processes, made blocks together. The
+> image build, `compose.yml` and `up` have not run yet; please report what
+> breaks.
+
+`localnet/` runs N validators of any framework chain binary (a chain from the
+[constructor](https://github.com/IT-Kamianets/blockchain-constructor-chain),
+wCoin, an Ignite chain) on one machine:
+
+| File | |
+|---|---|
+| `localnet/Dockerfile` | Builds the chain binary (`go build ./cmd/<binary>`) into a Debian slim image. The build context is the chain repository. |
+| `localnet/localnet.sh` | Builds the image, makes the network and drives `docker compose`. |
+
+```
+cd ~/chain/blockchain-constructor-chain
+export BINARY=demod DENOM=udemo CHAIN_ID=demo-localnet-1 VALIDATORS=3
+~/chain/blockchain-testing/localnet/localnet.sh build    # docker build of the chain
+~/chain/blockchain-testing/localnet/localnet.sh init     # homes, keys, gentxs, genesis, compose.yml
+~/chain/blockchain-testing/localnet/localnet.sh up       # docker compose up -d
+~/chain/blockchain-testing/localnet/localnet.sh status   # block height of every validator
+~/chain/blockchain-testing/localnet/localnet.sh down     # stop, keep the data
+~/chain/blockchain-testing/localnet/localnet.sh clean    # stop and remove ./localnet-data
+```
+
+`init` does what a coordinator does for a real launch:
+
+1. `init` and a test-keyring operator key for every validator, and a funded `user` key.
+2. In the genesis of node0: `"stake"` is replaced by `DENOM` (bond denom, the
+   staking key rotation fee that Cosmos SDK v0.55 requires in the bond denom,
+   and other defaults such as mint and gov deposits), and every validator and
+   `user` is funded.
+3. Every validator signs a gentx against that genesis; node0 collects them,
+   `genesis validate` checks the result, and every validator gets the same file.
+   With `jq` installed it also checks the bond denom, the key rotation fee
+   denom and the number of gentxs.
+4. The configs listen on all interfaces in the container, peer with each other
+   on a fixed Docker subnet, enable REST and CORS, and set `MIN_GAS_PRICES`.
+5. `compose.yml` runs one service per validator, as your user, with the homes
+   mounted from `OUT`.
+
+Validator `i` is on `127.0.0.1`: RPC `26657+i`, REST `1317+i`, gRPC `9090+i`.
+Keys and mnemonics are in `OUT/node*/validator-key.json` and `OUT/user-key.json`.
+Settings come from the environment: `CHAIN_DIR`, `BINARY`, `MAIN`, `DENOM`,
+`CHAIN_ID`, `VALIDATORS`, `OUT`, `IMAGE`, `ACCOUNT_COINS`, `STAKE`,
+`MIN_GAS_PRICES`, `SUBNET` (see the top of the script). `BIN=<local binary>`
+makes `init` run that binary instead of the image, so the genesis can be made
+and checked without Docker. Test keyrings and public mnemonics: for
+development only.
+
 ## Development
 
 ```
 go vet ./...
 go test -race -cover ./...        # includes a two-validator network
 go test -short ./...              # skips the network
+bash -n localnet/localnet.sh      # the local network script
 ```
 
 ## License
